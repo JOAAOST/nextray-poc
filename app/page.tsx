@@ -1,41 +1,10 @@
 "use client";
 
-// ============================================================
-// NextRay (POC) - Tela inicial + SIGILO (criptografia Zero-Knowledge)
-// Responsável: Nicoly
-// Branch sugerida: feat/front-sigilo
-// Arquivo no projeto: app/page.tsx
-//
-// COMO O SIGILO FUNCIONA NESTA TELA
-//   1. Você escreve as anotações e a IA devolve a evolução estruturada
-//      (fluxo do João: /api/resumo). A evolução NÃO aparece ainda:
-//      fica bloqueada.
-//   2. Para visualizar, você cria a SENHA MESTRA (digita duas vezes).
-//      A evolução é cifrada AQUI NO NAVEGADOR (salvarProntuario, do José,
-//      em utils/cliente.ts) e o servidor guarda só o texto cifrado.
-//      Só depois de salvar é que os cartões da evolução são liberados.
-//   3. Na seção "O que o servidor guarda" aparece a lista do que ficou
-//      guardado (GET /api/prontuarios). Para abrir um item, é preciso a
-//      senha mestra: se estiver certa, a evolução aparece nos mesmos
-//      cartões (decriptar, do José, em utils/cripto.ts); se estiver errada,
-//      dá erro.
-//
-// ESTRUTURA DA PÁGINA (de cima para baixo)
-//   1. Cabeçalho   2. Hero   3. Como funciona
-//   4. Demonstração (gerar + proteger com senha mestra)
-//   5. O que o servidor guarda (lista + abrir com senha)   6. Rodapé
-//
-// USAR_MOCK:
-//   false = usa a IA de verdade (rota /api/resumo)  <- valor para entregar
-//   true  = usa uma resposta FALSA, só para testar o visual sem IA
-// ============================================================
-
 import { useState, type FormEvent } from "react";
 import { salvarProntuario } from "../utils/cliente";
 import { decriptar } from "../utils/cripto";
 import type { Registro } from "../utils/armazenamento";
 
-// Formato da resposta que a rota /api/resumo devolve (definido pelo João)
 interface EvolucaoPsicologica {
   demandasPrincipais: string[];
   estadoEmocional: string;
@@ -44,17 +13,9 @@ interface EvolucaoPsicologica {
   pontosDeAtencao: string | null;
 }
 
-// >>> Deixe false na entrega final <<<
-const USAR_MOCK = false;
-
-// Tamanho mínimo da senha mestra (uma senha fraca enfraquece a criptografia).
-// Pode ajustar se o grupo preferir outro valor.
+const USAR_MOCK = false; // true simula a resposta sem chamar /api/resumo
 const TAMANHO_MIN_SENHA = 8;
 
-// ------------------------------------------------------------
-// Resposta FALSA (mock). Espera 1,5 segundo e devolve um texto fixo.
-// Serve para testar o "Carregando..." e o visual sem depender da IA.
-// ------------------------------------------------------------
 async function gerarEvolucaoMock(
   anotacoesSessao: string
 ): Promise<EvolucaoPsicologica> {
@@ -73,11 +34,7 @@ async function gerarEvolucaoMock(
   };
 }
 
-// ------------------------------------------------------------
-// Chamada REAL à rota do João (app/api/resumo/route.ts).
-//   envia:   { "anotacoesSessao": "..." }
-//   recebe:  { "evolucao": { ... } }   ou, se der erro,  { "erro": "..." }
-// ------------------------------------------------------------
+// Envia as anotações em claro; na POC a sanitização fica desativada na rota
 async function gerarEvolucaoReal(
   anotacoesSessao: string
 ): Promise<EvolucaoPsicologica> {
@@ -100,10 +57,6 @@ async function gerarEvolucaoReal(
   return dados.evolucao;
 }
 
-// ------------------------------------------------------------
-// Junta todos os campos da evolução num texto único.
-// É esse texto que vai para a área de transferência (botão "Copiar").
-// ------------------------------------------------------------
 function formatarEvolucao(evolucao: EvolucaoPsicologica): string {
   const demandas = evolucao.demandasPrincipais ?? [];
   return [
@@ -120,10 +73,6 @@ function formatarEvolucao(evolucao: EvolucaoPsicologica): string {
     .join("\n");
 }
 
-// ------------------------------------------------------------
-// Confere se um objeto tem o formato da evolução.
-// Serve para saber se o que foi decifrado dá para mostrar em cartões.
-// ------------------------------------------------------------
 function ehEvolucao(valor: unknown): valor is EvolucaoPsicologica {
   if (typeof valor !== "object" || valor === null) return false;
   const v = valor as Record<string, unknown>;
@@ -139,8 +88,7 @@ function ehEvolucao(valor: unknown): valor is EvolucaoPsicologica {
   );
 }
 
-// Tenta transformar o texto decifrado de volta na evolução.
-// Registros antigos (salvos como texto simples) devolvem null.
+// Registros antigos salvos como texto simples retornam null
 function tentarLerEvolucao(texto: string): EvolucaoPsicologica | null {
   try {
     const dado: unknown = JSON.parse(texto);
@@ -150,15 +98,10 @@ function tentarLerEvolucao(texto: string): EvolucaoPsicologica | null {
   }
 }
 
-// ------------------------------------------------------------
-// Os cartões da evolução estruturada (usados quando a evolução é
-// liberada e quando um prontuário salvo é aberto com a senha).
-// ------------------------------------------------------------
 function EvolucaoCartoes({ evolucao }: { evolucao: EvolucaoPsicologica }) {
-  const [copiado, setCopiado] = useState(false); // true = acabou de copiar
+  const [copiado, setCopiado] = useState(false);
   const [erroCopia, setErroCopia] = useState("");
 
-  // Copia o texto formatado para a área de transferência
   async function copiar() {
     try {
       await navigator.clipboard.writeText(formatarEvolucao(evolucao));
@@ -226,37 +169,31 @@ function EvolucaoCartoes({ evolucao }: { evolucao: EvolucaoPsicologica }) {
 }
 
 export default function Home() {
-  // "Estados" = a memória da tela. Quando mudam, a tela se atualiza sozinha.
+  const [anotacoesSessao, setAnotacoesSessao] = useState("");
+  const [evolucao, setEvolucao] = useState<EvolucaoPsicologica | null>(null);
+  const [liberada, setLiberada] = useState(false);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState("");
 
-  // --- Gerar a evolução (fluxo do João) ---
-  const [anotacoesSessao, setAnotacoesSessao] = useState(""); // o que a pessoa digitou
-  const [evolucao, setEvolucao] = useState<EvolucaoPsicologica | null>(null); // a resposta da IA
-  const [liberada, setLiberada] = useState(false); // true = senha definida, a evolução pode aparecer
-  const [carregando, setCarregando] = useState(false); // true = esperando a IA
-  const [erro, setErro] = useState(""); // mensagem de erro (se houver)
+  const [senhaMestra, setSenhaMestra] = useState("");
+  const [confirmarSenha, setConfirmarSenha] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [mensagemSalvo, setMensagemSalvo] = useState("");
+  const [erroSalvar, setErroSalvar] = useState("");
 
-  // --- Proteger com a senha mestra (cifra no navegador, fluxo do José) ---
-  const [senhaMestra, setSenhaMestra] = useState(""); // senha que cifra o prontuário
-  const [confirmarSenha, setConfirmarSenha] = useState(""); // a mesma senha, de novo
-  const [salvando, setSalvando] = useState(false); // true = cifrando e enviando
-  const [mensagemSalvo, setMensagemSalvo] = useState(""); // aviso de sucesso
-  const [erroSalvar, setErroSalvar] = useState(""); // erro ao salvar
-
-  // --- Lista do servidor e abrir um prontuário ---
-  const [registros, setRegistros] = useState<Registro[]>([]); // o que o servidor guarda
+  const [registros, setRegistros] = useState<Registro[]>([]);
   const [carregandoLista, setCarregandoLista] = useState(false);
   const [erroLista, setErroLista] = useState("");
-  const [idAberto, setIdAberto] = useState<string | null>(null); // qual item está aberto
-  const [senhaAbrir, setSenhaAbrir] = useState(""); // senha digitada para abrir
+  const [idAberto, setIdAberto] = useState<string | null>(null);
+  const [senhaAbrir, setSenhaAbrir] = useState("");
   const [abrindo, setAbrindo] = useState(false);
   const [erroAbrir, setErroAbrir] = useState("");
-  const [evolucaoAberta, setEvolucaoAberta] = useState<EvolucaoPsicologica | null>(null); // já decifrada
-  const [textoAberto, setTextoAberto] = useState(""); // registros antigos (texto simples)
+  const [evolucaoAberta, setEvolucaoAberta] = useState<EvolucaoPsicologica | null>(null);
+  const [textoAberto, setTextoAberto] = useState("");
 
   async function handleSubmit(e: FormEvent) {
-    e.preventDefault(); // impede a página de recarregar
+    e.preventDefault();
 
-    // Não deixa enviar caixa vazia
     if (anotacoesSessao.trim() === "") {
       setErro("Escreva ou cole as anotações da sessão antes de gerar a evolução.");
       return;
@@ -265,7 +202,7 @@ export default function Home() {
     setCarregando(true);
     setErro("");
     setEvolucao(null);
-    setLiberada(false); // a evolução nova começa bloqueada
+    setLiberada(false); // exige definição da senha mestra antes de exibir
     setSenhaMestra("");
     setConfirmarSenha("");
     setMensagemSalvo("");
@@ -275,7 +212,7 @@ export default function Home() {
       const resultado = USAR_MOCK
         ? await gerarEvolucaoMock(anotacoesSessao)
         : await gerarEvolucaoReal(anotacoesSessao);
-      setEvolucao(resultado); // guardada na memória, mas ainda NÃO exibida
+      setEvolucao(resultado);
     } catch (err) {
       setErro(
         err instanceof Error && err.message
@@ -283,7 +220,7 @@ export default function Home() {
           : "Falha na comunicação com o servidor."
       );
     } finally {
-      setCarregando(false); // acontece sempre, deu certo ou não
+      setCarregando(false);
     }
   }
 
@@ -298,7 +235,6 @@ export default function Home() {
     setErroSalvar("");
   }
 
-  // Busca no servidor o que está guardado (só texto cifrado)
   async function carregarLista() {
     setCarregandoLista(true);
     setErroLista("");
@@ -316,8 +252,7 @@ export default function Home() {
     }
   }
 
-  // Cifra no navegador (função do José), envia só o texto cifrado
-  // e, se der certo, libera a visualização da evolução.
+  // Cifra o JSON inteiro no navegador antes do POST; a senha fica só em memória
   async function handleSalvar(e: FormEvent) {
     e.preventDefault();
     if (!evolucao) return;
@@ -338,14 +273,12 @@ export default function Home() {
     setMensagemSalvo("");
 
     try {
-      // O que é cifrado é a evolução inteira (em JSON), para poder
-      // reaparecer em cartões quando for aberta com a senha.
       const { id } = await salvarProntuario(JSON.stringify(evolucao), senhaMestra);
-      setLiberada(true); // senha definida e prontuário salvo: libera a visualização
+      setLiberada(true);
       setMensagemSalvo(
         `Prontuário salvo com sigilo (código ${id.slice(0, 8)}). O servidor guardou apenas o texto cifrado.`
       );
-      setSenhaMestra(""); // não deixa a senha parada na tela
+      setSenhaMestra("");
       setConfirmarSenha("");
       await carregarLista();
     } catch (err) {
@@ -359,7 +292,6 @@ export default function Home() {
     }
   }
 
-  // Abre/fecha o painel de senha de um item da lista
   function alternarAbrir(id: string) {
     setErroAbrir("");
     setEvolucaoAberta(null);
@@ -368,7 +300,7 @@ export default function Home() {
     setIdAberto((atual) => (atual === id ? null : id));
   }
 
-  // Decifra no navegador (função do José). Senha errada gera erro.
+  // Decifra localmente; senha incorreta falha na autenticação do AES-GCM
   async function handleAbrir(e: FormEvent, registro: Registro) {
     e.preventDefault();
 
@@ -386,11 +318,11 @@ export default function Home() {
       const claro = await decriptar(registro.conteudo_cifrado, senhaAbrir);
       const lida = tentarLerEvolucao(claro);
       if (lida) {
-        setEvolucaoAberta(lida); // mostra nos cartões
+        setEvolucaoAberta(lida);
       } else {
-        setTextoAberto(claro); // registro antigo: mostra como texto simples
+        setTextoAberto(claro);
       }
-      setSenhaAbrir(""); // não deixa a senha parada na tela
+      setSenhaAbrir("");
     } catch (err) {
       setErroAbrir(
         err instanceof Error && err.message
@@ -404,10 +336,8 @@ export default function Home() {
 
   return (
     <div className="nx-pagina">
-      {/* A aparência fica toda no bloco de CSS no final deste arquivo */}
       <style>{css}</style>
 
-      {/* ============ 1. CABEÇALHO ============ */}
       <header className="nx-header">
         <div className="nx-container nx-header-interno">
           <a href="#topo" className="nx-logo">
@@ -428,7 +358,6 @@ export default function Home() {
       </header>
 
       <main id="topo">
-        {/* ============ 2. HERO ============ */}
         <section className="nx-container nx-hero">
           <div>
             <span className="nx-selo">
@@ -440,7 +369,6 @@ export default function Home() {
               Só você tem a chave dos prontuários dos seus pacientes.
             </h1>
 
-            {/* Texto escrito para não prometer o que o protótipo não faz */}
             <p className="nx-lead">
               O NextRay é uma proposta de prontuário com criptografia
               Zero-Knowledge: o prontuário é cifrado no navegador com a senha
@@ -463,7 +391,6 @@ export default function Home() {
             </p>
           </div>
 
-          {/* Cartões ilustrativos (só desenho, não fazem nada) */}
           <div className="nx-visual" aria-hidden="true">
             <div className="nx-cartao-claro">
               <div className="nx-cartao-topo">
@@ -505,7 +432,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* ============ 3. COMO FUNCIONA ============ */}
         <section id="como-funciona" className="nx-secao">
           <div className="nx-container">
             <h2 className="nx-secao-titulo">Como funciona</h2>
@@ -526,9 +452,6 @@ export default function Home() {
               <div className="nx-passo">
                 <div className="nx-passo-numero">2</div>
                 <h3>A IA estrutura</h3>
-                {/* Hoje a rota /api/resumo envia o texto a um provedor de IA
-                    (Gemini, Groq ou OpenAI). Se a sanitização do José for
-                    ligada à rota, atualize este texto. */}
                 <p>
                   As anotações são enviadas a um provedor de IA, que devolve a
                   evolução organizada em demandas, estado emocional,
@@ -548,7 +471,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* ============ 4. DEMONSTRAÇÃO (gerar + proteger com senha) ============ */}
         <section id="demo" className="nx-secao">
           <div className="nx-container">
             <h2 className="nx-secao-titulo">Teste o protótipo</h2>
@@ -600,7 +522,6 @@ export default function Home() {
                 </p>
               )}
 
-              {/* ----- EVOLUÇÃO BLOQUEADA: pede a senha mestra ----- */}
               {evolucao && !liberada && (
                 <div className="nx-sigilo" aria-live="polite">
                   <h4>
@@ -676,7 +597,6 @@ export default function Home() {
                 </div>
               )}
 
-              {/* ----- EVOLUÇÃO LIBERADA: só depois da senha ----- */}
               {evolucao && liberada && (
                 <>
                   {mensagemSalvo !== "" && (
@@ -698,7 +618,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* ============ 5. O QUE O SERVIDOR GUARDA ============ */}
         <section id="servidor" className="nx-secao">
           <div className="nx-container">
             <h2 className="nx-secao-titulo">O que o servidor guarda</h2>
@@ -759,7 +678,6 @@ export default function Home() {
 
                   {idAberto === registro.id && (
                     <>
-                      {/* Pede a senha enquanto o conteúdo ainda está bloqueado */}
                       {evolucaoAberta === null && textoAberto === "" && (
                         <form
                           className="nx-abrir"
@@ -799,12 +717,10 @@ export default function Home() {
                         </form>
                       )}
 
-                      {/* Senha certa: a evolução aparece nos mesmos cartões */}
                       {evolucaoAberta && (
                         <EvolucaoCartoes evolucao={evolucaoAberta} />
                       )}
 
-                      {/* Registros antigos, salvos como texto simples */}
                       {textoAberto !== "" && (
                         <pre className="nx-aberto">{textoAberto}</pre>
                       )}
@@ -817,7 +733,6 @@ export default function Home() {
         </section>
       </main>
 
-      {/* ============ 6. RODAPÉ ============ */}
       <footer className="nx-rodape">
         <div className="nx-container">NextRay · Protótipo (POC)</div>
       </footer>
@@ -825,17 +740,6 @@ export default function Home() {
   );
 }
 
-// ------------------------------------------------------------
-// Aparência da página (cores, tamanhos, espaçamentos).
-// Está aqui embaixo para não misturar com a lógica lá de cima.
-// Todas as classes começam com "nx-" (de NextRay) para não
-// bagunçar o resto do projeto.
-//
-// Cores principais:
-//   fundo azul-marinho: #0a1230 / #060b1c
-//   azul dos botões:    #2f5af0
-//   verde de destaque:  #34d399 / #5eead4
-// ------------------------------------------------------------
 const css = `
 html { scroll-behavior: smooth; }
 
