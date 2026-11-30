@@ -1,36 +1,50 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# NextRay POC
 
-## Getting Started
+Prontuário digital para psicólogos clínicos, com criptografia de conhecimento zero: o texto é cifrado no navegador com a senha mestra do profissional e o servidor guarda apenas o envelope ilegível (`v1.sal.iv.cifra`).
 
-First, run the development server:
+**URL pública:** https://nextraypoc.netlify.app · **Documentação:** `docs/adr/` (decisões de arquitetura)
+
+## Como funciona
+1. O psicólogo escreve as anotações e, se quiser, gera a evolução estruturada por IA (`/api/resumo`, com fallback Gemini, Groq e OpenAI). **O texto vai como digitado ao provedor de IA, sem sanitização: use apenas dados fictícios na POC.**
+2. Define a senha mestra. O navegador cifra (PBKDF2-SHA256 + AES-256-GCM, `utils/cripto.ts`) e envia só o envelope (`/api/prontuarios`).
+3. O servidor recusa texto em claro e grava o envelope no Supabase.
+4. Para abrir, o navegador decifra com a senha. Sem a senha ninguém lê, nem a NextRay (não há recuperação).
+
+## Rodar do zero
+Requisitos: Node 22 e uma conta no Supabase.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone https://github.com/JOAAOST/nextray-poc.git && cd nextray-poc
+npm install
+cp .env.example .env.local      # Windows: copy .env.example .env.local
+# preencha as chaves (veja a tabela abaixo)
+npm run dev                     # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Banco: no **SQL Editor** do Supabase, execute `db/schema.sql` (cria a tabela `prontuarios` e libera o acesso ao `service_role`). Sem as variáveis do Supabase, o armazenamento usa memória (serve para testar, mas não persiste na Netlify).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variável | Para quê |
+|---|---|
+| `SUPABASE_URL` | Project URL, só o endereço base (`https://xxxx.supabase.co`) |
+| `SUPABASE_SERVICE_KEY` | Secret key do Supabase. **Só no servidor, nunca com prefixo `NEXT_PUBLIC_`** |
+| `GEMINI_API_KEY` | Provedor 1 de IA |
+| `GROQ_API_KEY` | Provedor 2 (fallback) |
+| `OPENAI_API_KEY` | Provedor 3 (fallback) |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+A IA funciona com pelo menos uma das três chaves. Nenhuma chave vai para o repositório: `.env*` está no `.gitignore`.
 
-## Learn More
+## Deploy
+A POC é publicada na **Netlify** a partir do repositório (build: `npm run build`). Cadastre as variáveis da tabela acima nas variáveis de ambiente do site, disponíveis para as funções, e nunca no código.
 
-To learn more about Next.js, take a look at the following resources:
+## Testes e CI
+```bash
+npm test          # 13 testes (criptografia, sanitização, rota de prontuários)
+npm run test:ci   # com cobertura, como no GitHub Actions
+```
+O workflow `.github/workflows/main.yml` roda `npm ci` e `npm run test:ci` em todo push e pull request para `main` e `develop`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Fluxo de trabalho
+A `main` não recebe código direto. Cada pessoa trabalha em uma branch, abre pull request para `develop` e só faz merge com o CI verde.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Limites conhecidos
+Sem login (a lista de envelopes é pública a quem tiver a URL), sem limite de requisições, e o texto enviado à IA não é sanitizado (`utils/sanitizar.ts` existe e tem testes, mas a rota não a usa). Veja o documento de arquitetura e o plano de sprints.
